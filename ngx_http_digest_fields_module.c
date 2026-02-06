@@ -279,8 +279,8 @@ ngx_http_digest_fields_hex_to_bin(ngx_pool_t *pool, u_char *hex,
     }
 
     for (i = 0; i < bin_len; i++) {
-        bin[i] = (ngx_http_digest_fields_hex_nibble(hex[i * 2]) << 4)
-               |  ngx_http_digest_fields_hex_nibble(hex[i * 2 + 1]);
+        bin[i] = (u_char) ((ngx_http_digest_fields_hex_nibble(hex[i * 2]) << 4)
+               |  ngx_http_digest_fields_hex_nibble(hex[i * 2 + 1]));
     }
 
     return bin;
@@ -389,17 +389,19 @@ ngx_http_digest_fields_sidecar_path(ngx_pool_t *pool, ngx_str_t *base_path,
     if (sidecar_dir != NULL && sidecar_dir->len > 0) {
         /* Find last slash to split dirname/basename */
         last_slash = NULL;
-        for (p = base_path->data + base_path->len - 1;
-             p >= base_path->data; p--)
-        {
-            if (*p == '/') {
-                last_slash = p;
-                break;
-            }
+        if (base_path->len > 0) {
+            p = base_path->data + base_path->len;
+            do {
+                p--;
+                if (*p == '/') {
+                    last_slash = p;
+                    break;
+                }
+            } while (p > base_path->data);
         }
 
         if (last_slash != NULL) {
-            dir_len  = last_slash - base_path->data;  /* dirname without slash */
+            dir_len  = (size_t) (last_slash - base_path->data);  /* dirname without slash */
             base_len = base_path->len - dir_len - 1;  /* basename after slash */
 
             /* dirname + "/" + sidecar_dir + "/" + basename + extension + NUL */
@@ -515,6 +517,8 @@ ngx_http_digest_fields_parse_sidecar(ngx_pool_t *pool, ngx_str_t *sidecar_path,
     u_char          *p, *hex_start, *found_hex_start;
     ngx_uint_t       in_hex, hex_len, i;
 
+    (void) log;
+
     fd = ngx_open_file(sidecar_path->data, NGX_FILE_RDONLY, NGX_FILE_OPEN, 0);
     if (fd == NGX_INVALID_FILE) {
         return NGX_DECLINED;  /* missing sidecar is normal */
@@ -554,7 +558,7 @@ ngx_http_digest_fields_parse_sidecar(ngx_pool_t *pool, ngx_str_t *sidecar_path,
 
     /* Multi-line check: newline not at end means multiple lines */
     for (p = buf; p < buf + n; p++) {
-        if (*p == '\n' && (p + 1) < (buf + n) && *(p + 1) != '\0') {
+        if (*p == '\n' && (p + 1) < (buf + n)) {
             ngx_log_debug1(NGX_LOG_DEBUG_HTTP, log, 0,
                             "digest_fields: multiple lines in sidecar \"%V\"",
                             sidecar_path);
@@ -933,18 +937,22 @@ ngx_http_digest_fields_header_filter(ngx_http_request_t *r)
     if (last == NULL) {
         return ngx_http_next_header_filter(r);
     }
-    path.len = last - path.data;
+    path.len = (size_t) (last - path.data);
 
     /* Null-terminate path for file I/O */
     /* ngx_http_map_uri_to_path allocates extra space and null-terminates */
 
     /* Find basename for regex match */
     basename = path.data;
-    for (last = path.data + path.len - 1; last >= path.data; last--) {
-        if (*last == '/') {
-            basename = last + 1;
-            break;
-        }
+    if (path.len > 0) {
+        last = path.data + path.len;
+        do {
+            last--;
+            if (*last == '/') {
+                basename = last + 1;
+                break;
+            }
+        } while (last > path.data);
     }
 
 #if (NGX_PCRE)
@@ -953,7 +961,7 @@ ngx_http_digest_fields_header_filter(ngx_http_request_t *r)
         ngx_str_t  subject;
 
         subject.data = basename;
-        subject.len  = path.len - (basename - path.data);
+        subject.len  = path.len - (size_t) (basename - path.data);
 
         if (ngx_regex_exec(conf->match_regex, &subject, NULL, 0) < 0) {
             return ngx_http_next_header_filter(r);
@@ -1027,6 +1035,7 @@ ngx_http_digest_fields_header_filter(ngx_http_request_t *r)
         }
 
         h->hash = 1;
+        h->lowcase_key = (u_char *) "content-digest";
         ngx_str_set(&h->key, "Content-Digest");
         h->value = header_val;
 
@@ -1093,6 +1102,7 @@ ngx_http_digest_fields_header_filter(ngx_http_request_t *r)
                 }
 
                 h->hash = 1;
+                h->lowcase_key = (u_char *) "repr-digest";
                 ngx_str_set(&h->key, "Repr-Digest");
                 h->value = header_val;
 
@@ -1143,6 +1153,8 @@ ngx_http_digest_fields_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
     ngx_http_digest_fields_loc_conf_t  *prev = parent;
     ngx_http_digest_fields_loc_conf_t  *conf = child;
 
+    (void) cf;
+
     ngx_conf_merge_value(conf->enabled, prev->enabled, 0);
     ngx_conf_merge_value(conf->repr_enabled, prev->repr_enabled, 0);
 
@@ -1177,6 +1189,8 @@ ngx_http_digest_fields_algorithm(ngx_conf_t *cf, ngx_command_t *cmd,
     ngx_http_digest_fields_loc_conf_t  *lcf = conf;
     ngx_str_t                          *value;
     ngx_http_digest_fields_algo_t      *algo, **algop;
+
+    (void) cmd;
 
     value = cf->args->elts;
 
@@ -1230,6 +1244,8 @@ ngx_http_digest_fields_match(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
     ngx_regex_compile_t                 rc;
     u_char                              errstr[NGX_MAX_CONF_ERRSTR];
 
+    (void) cmd;
+
     value = cf->args->elts;
 
     ngx_memzero(&rc, sizeof(ngx_regex_compile_t));
@@ -1252,6 +1268,9 @@ ngx_http_digest_fields_match(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 
     return NGX_CONF_OK;
 #else
+    (void) cmd;
+    (void) conf;
+
     ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
         "digest_fields_match requires PCRE support");
     return NGX_CONF_ERROR;
@@ -1267,7 +1286,16 @@ ngx_http_digest_fields_directory(ngx_conf_t *cf, ngx_command_t *cmd,
     ngx_http_digest_fields_loc_conf_t  *lcf = conf;
     ngx_str_t                          *value;
 
+    (void) cmd;
+
     value = cf->args->elts;
+
+    /* Reject empty name */
+    if (value[1].len == 0) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+            "digest_fields_directory: name cannot be empty");
+        return NGX_CONF_ERROR;
+    }
 
     /* Security: reject path separators */
     if (ngx_strnstr(value[1].data, "/", value[1].len) != NULL
@@ -1305,6 +1333,8 @@ ngx_http_digest_fields_compression(ngx_conf_t *cf, ngx_command_t *cmd,
     ngx_http_digest_fields_loc_conf_t  *lcf = conf;
     ngx_str_t                          *value, *ext;
     ngx_uint_t                          i, j;
+
+    (void) cmd;
 
     value = cf->args->elts;
 
@@ -1359,6 +1389,8 @@ ngx_http_digest_fields_compression(ngx_conf_t *cf, ngx_command_t *cmd,
 static ngx_int_t
 ngx_http_digest_fields_init(ngx_conf_t *cf)
 {
+    (void) cf;
+
     ngx_http_next_header_filter = ngx_http_top_header_filter;
     ngx_http_top_header_filter  = ngx_http_digest_fields_header_filter;
 

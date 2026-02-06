@@ -2,3 +2,5 @@ nginx-*/
 .claude/
 *.o
 *.so
+*.dSYM/
+.DS_Store
